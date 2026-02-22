@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+    <meta charset="UTF-8">
+    <title>3D 手托參數化模型預覽 (黃金標準)</title>
+    <style>
+        body {
+            margin: 0;
+            font-family: sans-serif;
+            overflow: hidden;
+            background-color: #1e272e;
+            color: #d2dae2;
+        }
+
+        #panel {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            background: rgba(30, 39, 46, 0.9);
+            padding: 15px;
+            border-radius: 8px;
+            border: 1px solid #485460;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.5);
+            z-index: 100;
+            max-width: 320px;
+        }
+
+        h3 {
+            margin-top: 0;
+            color: #0be881;
+            font-size: 16px;
+            border-bottom: 1px solid #485460;
+            padding-bottom: 5px;
+        }
+
+        label {
+            display: block;
+            margin-top: 10px;
+            font-size: 13px;
+            font-weight: bold;
+        }
+
+        input[type="range"],
+        select {
+            width: 100%;
+            margin-top: 5px;
+            background: #485460;
+            color: #fff;
+            border: none;
+            padding: 4px;
+            border-radius: 4px;
+        }
+
+        .value-display {
+            font-weight: normal;
+            color: #ffdd59;
+            float: right;
+        }
+
+        .specs {
+            margin-top: 15px;
+            background: #485460;
+            padding: 10px;
+            border-radius: 6px;
+            font-size: 12px;
+        }
+
+        .specs div {
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 4px;
+        }
+
+        .specs span.val {
+            color: #0be881;
+            font-weight: bold;
+        }
+
+        .note {
+            font-size: 11px;
+            color: #808e9b;
+            margin-top: 10px;
+            margin-bottom: 0;
+        }
+
+        .checkbox-container {
+            display: flex;
+            align-items: center;
+            margin-top: 15px;
+            font-size: 13px;
+            font-weight: bold;
+            color: #ff5e57;
+            cursor: pointer;
+        }
+
+        .checkbox-container input {
+            width: auto;
+            margin-right: 8px;
+            cursor: pointer;
+        }
+    </style>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+</head>
+
+<body>
+
+    <div id="panel">
+        <h3>3D 手托 - 臨床黃金標準</h3>
+        <label>病理類別 (臨床推理角度):
+            <select id="pathology">
+                <option value="15">腕管綜合症 (Wrist Ext. 15°)</option>
+                <option value="30">橈神經受損 (Wrist Ext. 30°)</option>
+                <option value="20" selected>類風濕關節炎/靜休托 (Wrist Ext. 20°)</option>
+                <option value="0">一般扭傷 (Neutral 0°)</option>
+            </select>
+        </label>
+        <label>前臂長度 (Forearm Length): <span id="v_fl" class="value-display">25.0 cm</span>
+            <input type="range" id="fl" min="15" max="35" step="0.5" value="25">
+        </label>
+        <label>手腕圓周 (Wrist Circ.): <span id="v_wc" class="value-display">16.0 cm</span>
+            <input type="range" id="wc" min="12" max="22" step="0.5" value="16">
+        </label>
+        <label>前臂最大圓周 (Forearm Circ.): <span id="v_fc" class="value-display">24.0 cm</span>
+            <input type="range" id="fc" min="18" max="32" step="0.5" value="24">
+        </label>
+
+        <label class="checkbox-container">
+            <input type="checkbox" id="showForces" checked>顯示三點壓力系統 (3-Point Pressure)
+        </label>
+
+        <div class="specs">
+            <div><span>黃金標準底盤長度 (2/3):</span> <span id="res_len" class="val">-</span></div>
+            <div><span>黃金標準手腕闊度 (1/2):</span> <span id="res_ww" class="val">-</span></div>
+            <div><span>黃金標準前臂闊度 (1/2):</span> <span id="res_fw" class="val">-</span></div>
+            <div><span>生物力學固定角度:</span> <span id="res_ang" class="val">-</span></div>
+        </div>
+        <p class="note">* 拖曳旋轉。手托呈半圓槽狀，貼合掌側 (Volar)。紅色箭嘴代表綁帶下壓力，綠色箭嘴代表硬身手托向上托力。</p>
+    </div>
+
+    <script>
+        const scene = new THREE.Scene();
+        const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
+        const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        document.body.appendChild(renderer.domElement);
+
+        const ambientLight = new THREE.AmbientLight(0xffffff, 0.7);
+        scene.add(ambientLight);
+        const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+        dirLight.position.set(20, 30, 20);
+        scene.add(dirLight);
+
+        // 材質：模擬低溫熱塑膠 (Low-temperature thermoplastic)
+        const splintMat = new THREE.MeshPhysicalMaterial({
+            color: 0x81ecec, transparent: true, opacity: 0.85,
+            side: THREE.DoubleSide, roughness: 0.3, metalness: 0.1,
+            clearcoat: 0.2
+        });
+
+        // 綁帶材質 (Velcro)
+        const strapMat = new THREE.MeshLambertMaterial({ color: 0x2d3436, side: THREE.DoubleSide });
+
+        let modelGroup;
+
+        function updateSplint() {
+            if (modelGroup) scene.remove(modelGroup);
+            modelGroup = new THREE.Group();
+
+            const angle = parseFloat(document.getElementById('pathology').value);
+            const fl = parseFloat(document.getElementById('fl').value);
+            const wc = parseFloat(document.getElementById('wc').value);
+            const fc = parseFloat(document.getElementById('fc').value);
+            const showForces = document.getElementById('showForces').checked;
+
+            document.getElementById('v_fl').innerText = fl.toFixed(1) + ' cm';
+            document.getElementById('v_wc').innerText = wc.toFixed(1) + ' cm';
+            document.getElementById('v_fc').innerText = fc.toFixed(1) + ' cm';
+
+            // Coppard & Lohman Sizing Rules
+            const splintLen = fl * (2 / 3); // 前臂 2/3
+            const wristRadius = wc / (2 * Math.PI); // 闊度包 1/2，即係一個半徑 = 圓周除以 2π 嘅半圓
+            const forearmRadius = fc / (2 * Math.PI);
+
+            document.getElementById('res_len').innerText = splintLen.toFixed(1) + ' cm';
+            document.getElementById('res_ww').innerText = (wc / 2).toFixed(1) + ' cm';
+            document.getElementById('res_fw').innerText = (fc / 2).toFixed(1) + ' cm';
+            document.getElementById('res_ang').innerText = angle + '°';
+
+            // 1. 前臂托槽 (Forearm Trough)
+            // thetaStart=0, thetaLength=PI 劃出 +X 側嘅半圓槽，開口朝 -X
+            const forearmGeo = new THREE.CylinderGeometry(wristRadius, forearmRadius, splintLen, 32, 1, true, 0, Math.PI);
+            forearmGeo.translate(0, -splintLen / 2, 0);
+            const forearmMesh = new THREE.Mesh(forearmGeo, splintMat);
+            modelGroup.add(forearmMesh);
+
+            // 2. 掌心托槽 (Palmar Trough)
+            const palmLen = 4; // 延伸至遠端掌橫紋 (Distal Palmar Crease)
+            const palmGeo = new THREE.CylinderGeometry(wristRadius * 0.9, wristRadius, palmLen, 32, 1, true, 0, Math.PI);
+            palmGeo.translate(0, palmLen / 2, 0);
+            const palmMesh = new THREE.Mesh(palmGeo, splintMat);
+            // 手腕伸展 (Extension) 令掌部屈向 -X (開口方向)
+            palmMesh.rotation.z = angle * (Math.PI / 180);
+            modelGroup.add(palmMesh);
+
+            // 3. 生物力學 3-Point Pressure System
+            if (showForces) {
+                const strapWidth = 2.5;
+
+                // Proximal Strap (近端綁帶) - 喺 -X 側封口
+                const s1Geo = new THREE.CylinderGeometry(forearmRadius + 0.05, forearmRadius + 0.05, strapWidth, 32, 1, true, Math.PI, Math.PI);
+                s1Geo.translate(0, -splintLen + strapWidth, 0);
+                modelGroup.add(new THREE.Mesh(s1Geo, strapMat));
+
+                // Distal Wrist Strap (手腕綁帶)
+                const s2Geo = new THREE.CylinderGeometry(wristRadius + 0.05, wristRadius + 0.05, strapWidth, 32, 1, true, Math.PI, Math.PI);
+                s2Geo.translate(0, -strapWidth * 1.5, 0);
+                modelGroup.add(new THREE.Mesh(s2Geo, strapMat));
+
+                const arrowLen = 5;
+                const headLen = 1.5;
+                const headWidth = 1;
+
+                // F1: 綁帶向下壓 (由 -X 壓向 +X)
+                const start1 = new THREE.Vector3(-forearmRadius - arrowLen, -splintLen + strapWidth, 0);
+                modelGroup.add(new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), start1, arrowLen, 0xff5e57, headLen, headWidth));
+
+                // F2: 手腕綁帶向下壓 (由 -X 壓向 +X)
+                const start2 = new THREE.Vector3(-wristRadius - arrowLen, -strapWidth * 1.5, 0);
+                modelGroup.add(new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), start2, arrowLen, 0xff5e57, headLen, headWidth));
+
+                // F3: 手托底反作用力向上托 (由 +X 頂番上 -X)
+                const midRadius = (wristRadius + forearmRadius) / 2;
+                const start3 = new THREE.Vector3(midRadius + arrowLen, -splintLen / 2, 0);
+                modelGroup.add(new THREE.ArrowHelper(new THREE.Vector3(-1, 0, 0), start3, arrowLen, 0x0be881, headLen, headWidth));
+            }
+
+            modelGroup.rotation.z = -Math.PI / 2; // 打橫訓低
+            modelGroup.rotation.x = Math.PI / 6;  // 稍微向前傾
+            scene.add(modelGroup);
+        }
+
+        ['pathology', 'fl', 'wc', 'fc', 'showForces'].forEach(id => {
+            document.getElementById(id).addEventListener(id === 'showForces' || id === 'pathology' ? 'change' : 'input', updateSplint);
+        });
+
+        camera.position.z = 35;
+        const controls = new THREE.OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+
+        function animate() { requestAnimationFrame(animate); controls.update(); renderer.render(scene, camera); }
+        animate();
+        updateSplint();
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight; camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+    </script>
+</body>
+
+</html>
